@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="he">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Paper Plane</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; font-family: system-ui, -apple-system, "Segoe UI", Arial, sans-serif; }
+  /* camera feed fills the screen */
+  #cam { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  /* fallback when there is no camera: a simple "hall" */
+  #hall { position: fixed; inset: 0; display: none;
+          background: linear-gradient(#2b2f36 0%, #4a4f57 55%, #8d8a83 55%, #b9b4aa 100%); }
+  #gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+
+  #status { position: fixed; top: max(14px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+            background: rgba(0,0,0,.55); color: #fff; padding: 8px 16px; border-radius: 999px;
+            font-size: 15px; white-space: nowrap; direction: rtl; backdrop-filter: blur(6px); }
+
+  #exit { position: fixed; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right));
+          font: 600 14px system-ui, sans-serif; padding: 8px 12px; border: 0; border-radius: 10px;
+          background: rgba(0,0,0,.55); color: #fff; }
+  #status { top: max(60px, calc(env(safe-area-inset-top) + 48px)); }
+</style>
+<!-- The lecturer's shared helper (and its config.js with the phone key), loaded from the course site,
+     so this page works from any address — e.g. your own GitHub Pages repo. -->
+<script src="https://sa-hci.github.io/Base44-Test/lib/exhibit.js"></script>
+<script type="importmap">
+  { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<video id="cam" autoplay muted playsinline></video>
+<div id="hall"></div>
+<canvas id="gl"></canvas>
+<div id="status">המטוס על הרצפה. לחצו על הכפתור באריח</div>
+
+<button id="exit" type="button" aria-label="Exit">✕ Exit</button>
+
+<script type="module">
+import * as THREE from "three";
+
+/* ---------- camera feed ---------- */
+const video = document.getElementById("cam");
+async function startCamera() {
+  if (video.srcObject) return;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: false
+    });
+    video.srcObject = stream;
+    await video.play();
+  } catch (e) {
+    console.warn("camera unavailable:", e);
+    video.style.display = "none";
+    document.getElementById("hall").style.display = "block";
+  }
+}
+function stopCamera() {
+  if (video.srcObject) {
+    video.srcObject.getTracks().forEach(tr => tr.stop());
+    video.srcObject = null;
+  }
+}
+
+/* ---------- 3D scene ---------- */
+const canvas = document.getElementById("gl");
+const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setClearColor(0x000000, 0);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(55, 1, 0.05, 50);
+camera.position.set(0, 0.3, 3.2);
+camera.rotation.order = "YXZ";
+const BASE_PITCH = -0.32;
+camera.rotation.x = BASE_PITCH;
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x777066, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+sun.position.set(2, 4, 3);
+scene.add(sun);
+
+const FLOOR_Y = -1.2;
+
+/* the paper plane: a folded dart, nose pointing to +Z */
+function makePaperPlane() {
+  const N  = [0, 0, 0.55];        // nose
+  const T  = [0, 0, -0.5];        // tail, centre fold (top)
+  const K  = [0, -0.1, -0.5];     // tail, bottom of the keel
+  const L  = [-0.34, 0.05, -0.5]; // left wing tip
+  const R  = [0.34, 0.05, -0.5];  // right wing tip
+  const Lm = [-0.11, 0.0, -0.5];  // left wing fold
+  const Rm = [0.11, 0.0, -0.5];   // right wing fold
+  const tris = [
+    N, Lm, L,   N, T, Lm,         // left wing (two panels)
+    N, R, Rm,   N, Rm, T,         // right wing (two panels)
+    N, K, T                       // keel
+  ];
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(tris.flat(), 3));
+  g.computeVertexNormals();
+
+  const group = new THREE.Group();
+  const paper = new THREE.MeshStandardMaterial({ color: 0xfbfaf5, roughness: 0.85, side: THREE.DoubleSide, flatShading: true });
+  group.add(new THREE.Mesh(g, paper));
+  // pencil outline so it looks drawn
+  const lines = new THREE.LineSegments(new THREE.EdgesGeometry(g, 1),
+                                       new THREE.LineBasicMaterial({ color: 0x2a2a2a }));
+  group.add(lines);
+  return group;
+}
+const plane = makePaperPlane();
+plane.scale.setScalar(0.9);
+scene.add(plane);
+
+/* soft shadow on the floor */
+function shadowTexture() {
+  const c = document.createElement("canvas"); c.width = c.height = 128;
+  const x = c.getContext("2d");
+  const gr = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, "rgba(0,0,0,0.75)");
+  gr.addColorStop(1, "rgba(0,0,0,0)");
+  x.fillStyle = gr; x.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
+}
+const shadow = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.9, 1.1),
+  new THREE.MeshBasicMaterial({ map: shadowTexture(), transparent: true, depthWrite: false })
+);
+shadow.rotation.x = -Math.PI / 2;
+shadow.position.y = FLOOR_Y + 0.001;
+scene.add(shadow);
+
+/* resting pose on the floor */
+const groundPos = new THREE.Vector3(0.15, FLOOR_Y + 0.09, 0.4);
+const groundQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0.75, 0));
+
+/* flight path: a lazy figure-eight in the air (narrower on a tall, portrait screen) */
+function pathPoint(t, out) {
+  const xAmp = THREE.MathUtils.clamp(camera.aspect * 1.3, 0.55, 1.35);
+  return out.set(
+    xAmp * Math.sin(t),
+    0.15 + 0.35 * Math.sin(1.5 * t),
+    -0.5 + 0.9 * Math.sin(2 * t)
+  );
+}
+
+/* ---------- state ---------- */
+let flying = false;
+let blend = 0;            // 0 = on the floor, 1 = on the flight path
+let t = 0;
+const statusEl = document.getElementById("status");
+
+function setFlying(f) {
+  flying = f;
+  statusEl.textContent = f ? "המטוס עף! לחיצה נוספת תנחית אותו" : "המטוס על הרצפה. לחצו על הכפתור באריח";
+}
+function fly()  { setFlying(true); }
+function land() { setFlying(false); }
+
+/* ---------- optional: phone tilt moves the view (feels anchored in the room) ---------- */
+let orient0 = null, yaw = 0, pitch = 0;
+function onOrient(e) {
+  if (e.alpha == null) return;
+  if (!orient0) orient0 = { a: e.alpha, b: e.beta };
+  let da = e.alpha - orient0.a;
+  if (da > 180) da -= 360; if (da < -180) da += 360;
+  yaw = THREE.MathUtils.degToRad(da);
+  pitch = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(e.beta - orient0.b, -40, 40));
+}
+async function startOrientation() {
+  try {
+    if (typeof DeviceOrientationEvent !== "undefined" && DeviceOrientationEvent.requestPermission) {
+      if (await DeviceOrientationEvent.requestPermission() !== "granted") return;
+    }
+    addEventListener("deviceorientation", onOrient);
+  } catch (e) { /* no sensor: the view just stays still */ }
+}
+
+/* ---------- animation ---------- */
+const P = new THREE.Vector3(), Pn = new THREE.Vector3(), Pn2 = new THREE.Vector3();
+const flyQuat = new THREE.Quaternion(), tmp = new THREE.Object3D();
+const smooth = x => x * x * (3 - 2 * x);
+const clock = new THREE.Clock();
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+addEventListener("resize", resize);
+resize();
+
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  t += dt * 0.55;
+
+  // take off in ~2 s, land in ~2.5 s
+  blend = flying ? Math.min(1, blend + dt / 2.0) : Math.max(0, blend - dt / 2.5);
+  const e = smooth(blend);
+
+  // where the plane is on the flight path, and which way it faces
+  pathPoint(t, P); pathPoint(t + 0.04, Pn); pathPoint(t + 0.08, Pn2);
+  tmp.position.copy(P); tmp.lookAt(Pn);
+  const d1 = Pn.clone().sub(P).normalize(), d2 = Pn2.clone().sub(Pn).normalize();
+  const turn = d1.clone().cross(d2).y * 25;          // bank into the turns
+  tmp.rotateZ(THREE.MathUtils.clamp(-turn, -0.9, 0.9));
+  flyQuat.copy(tmp.quaternion);
+
+  // mix floor pose and flight pose, with a little hop on the way up
+  plane.position.lerpVectors(groundPos, P, e);
+  plane.position.y += Math.sin(e * Math.PI) * 0.35;
+  plane.quaternion.slerpQuaternions(groundQuat, flyQuat, e);
+  if (blend === 0) plane.position.y += Math.sin(t * 3) * 0.004;   // tiny "breathing" on the floor
+
+  // shadow follows on the floor, fading as the plane rises
+  const height = plane.position.y - FLOOR_Y;
+  shadow.position.x = plane.position.x;
+  shadow.position.z = plane.position.z;
+  shadow.scale.setScalar(0.8 + height * 0.5);
+  shadow.material.opacity = 0.55 / (1 + height * 1.5);
+  shadow.rotation.z = -plane.rotation.y;
+
+  // phone tilt
+  camera.rotation.y += (yaw - camera.rotation.y) * 0.2;
+  camera.rotation.x += (BASE_PITCH + pitch - camera.rotation.x) * 0.2;
+
+  renderer.render(scene, camera);
+});
+
+/* ---------- connect to the exhibit (lib/exhibit.js) ----------
+   The station micro:bit sends "plane:FLY" and "plane:LAND". */
+
+// iPhone only allows the tilt sensor from inside a tap, so ask on the first tap
+// (that is the "My phone is in place" button).
+document.addEventListener("click", () => { startOrientation(); startCamera(); }, { capture: true, once: true });
+
+function resetToFloor() {
+  setFlying(false);
+  blend = 0;
+  orient0 = null;           // re-centre the view for the next visitor
+}
+
+Exhibit.start({
+  project: "plane",
+  title: "Paper Plane · מטוס נייר",
+  instructions: "כוונו את המצלמה לרצפה ולחצו על הכפתור באריח – המטוס ימריא, ולחיצה נוספת תנחית אותו",
+  buttonText: "My phone is in place",
+  demoEvents: ["FLY", "LAND"],
+  onPlaced() { resetToFloor(); startCamera(); },
+  onEvent(cmd) {
+    if (cmd === "FLY") fly();
+    else if (cmd === "LAND") land();
+  },
+  onRemoved() { resetToFloor(); stopCamera(); },
+});
+document.getElementById("exit").addEventListener("click", () => Exhibit.exit());
+</script>
+</body>
+</html>
