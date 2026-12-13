@@ -383,8 +383,8 @@ function calibrate() {
   pad.set(0, FLOOR + HELI_FOOT, -padDist);
 }
 
-// timings (seconds) — total ≈ 19.5 s, the station lands at 20 s
-const T_SPINUP = 2.0, T_CLIMB = 2.5, T_ORBIT = 12.0, T_LAND = 3.0, T_SPINDOWN = 3.0;
+// timings (seconds) — total ≈ 39.5 s, the station lands at 40 s
+const T_SPINUP = 2.0, T_CLIMB = 2.5, T_ROUTE = 31.5, T_LAND = 3.5, T_SPINDOWN = 3.0;
 const CLIMB_Y = 1.8;                     // how high above the phone it climbs
 let phase = "pad", tPhase = 0, rotor = 0;
 const landFrom = new THREE.Vector3();
@@ -394,20 +394,84 @@ let yaw = padYaw, yawRate = 0, pitch = 0, roll = 0;
 const smooth = (u) => u * u * (3 - 2 * u);
 const easeInOutSine = (u) => 0.5 - 0.5 * Math.cos(Math.PI * u);
 
-function orbitPoint(phi, out) {          // a full circle around the visitor, high above and low again
-  const R = padDist + 1.3 * Math.sin(phi / 2);
-  const y = 0.6 + 1.2 * Math.cos(phi);
-  return out.set(R * Math.sin(phi), y, -R * Math.cos(phi));
+/* ---- a new random flight route every time ----
+   The route is a chain of manoeuvres around the visitor (the phone is at 0,0,0).
+   Points are given as: angle around the visitor (0 = straight ahead), distance, height. */
+const rnd = (a, b) => a + Math.random() * (b - a);
+const shuffle = (arr) => arr.map((v) => [Math.random(), v]).sort((p, q) => p[0] - q[0]).map((p) => p[1]);
+const MIN_R = 1.1;                       // never closer than this to the phone
+function polar(a, r, y) {
+  r = Math.max(MIN_R, r);
+  y = THREE.MathUtils.clamp(y, FLOOR + 0.55, 2.6);
+  return new THREE.Vector3(r * Math.sin(a), y, -r * Math.cos(a));
 }
+const MOVES = {
+  approach(s) {      // flies right up to you (gets big), then backs off
+    s.add(s.ang + rnd(-0.3, 0.3), rnd(1.1, 1.4), rnd(-0.3, 0.3));
+    s.add(s.ang + rnd(-0.4, 0.4), rnd(2.6, 3.4), rnd(0.2, 1.2));
+  },
+  orbit(s) {         // circles round you, part way or all the way, going high and low
+    const dir = Math.random() < 0.5 ? -1 : 1, span = rnd(Math.PI * 0.6, Math.PI * 2);
+    const n = Math.ceil(span / (Math.PI / 3)), a0 = s.ang;
+    for (let i = 1; i <= n; i++) s.add(a0 + dir * span * i / n, rnd(2.2, 3.4), rnd(-0.4, 1.9));
+  },
+  strafe(s) {        // slides left and right in front of you
+    const r = rnd(2.0, 3.0), y = rnd(0, 1.2), w = rnd(0.5, 0.8), side = Math.random() < 0.5 ? 1 : -1, a0 = s.ang;
+    s.add(a0 + side * w, r, y);
+    s.add(a0 - side * w, r, y + rnd(-0.3, 0.3));
+  },
+  away(s) {          // flies far away (gets small) and comes back
+    s.add(s.ang + rnd(-0.3, 0.3), rnd(5.0, 6.5), rnd(0.8, 2.2));
+    s.add(s.ang + rnd(-0.5, 0.5), rnd(2.4, 3.2), rnd(0, 1.2));
+  },
+  overhead(s) {      // passes high over your head to the other side
+    s.add(s.ang + rnd(-0.2, 0.2), 1.4, 2.5);
+    s.add(s.ang + Math.PI + rnd(-0.3, 0.3), rnd(2.2, 3.0), rnd(0.8, 1.6));
+  },
+  low(s) {           // skims low over the floor
+    s.add(s.ang + rnd(-0.6, 0.6), rnd(1.8, 2.6), FLOOR + 0.6);
+    s.add(s.ang + rnd(-0.8, 0.8), rnd(2.4, 3.2), FLOOR + 0.75);
+  },
+  zigzag(s) {        // left-right, up-down, coming closer
+    const r = rnd(2.4, 3.2), a0 = s.ang;
+    for (let i = 0; i < 4; i++) s.add(a0 + (i % 2 ? 0.45 : -0.45), r - i * 0.2, i % 2 ? 1.4 : 0.1);
+  },
+};
+let route = null, routeNames = [];
+function buildRoute() {
+  let best = null, bestScore = Infinity;
+  for (let tries = 0; tries < 40; tries++) {
+    const pts = [new THREE.Vector3(pad.x, CLIMB_Y, pad.z)];
+    const s = { ang: 0, add(a, r, y) { this.ang = a; pts.push(polar(a, r, y)); } };
+    // always: one close pass and one turn around you; plus 1–3 other manoeuvres; all in random order
+    const others = shuffle(Object.keys(MOVES).filter((n) => n !== "approach" && n !== "orbit"));
+    const plan = shuffle(["approach", "orbit", ...others.slice(0, 1 + Math.floor(Math.random() * 3))]);
+    plan.forEach((n) => MOVES[n](s));
+    // come back round (the short way) to above the landing spot
+    const home = Math.round(s.ang / (Math.PI * 2)) * Math.PI * 2;
+    const steps = Math.ceil(Math.abs(home - s.ang) / (Math.PI / 3));
+    const from = s.ang;
+    for (let i = 1; i < steps; i++) s.add(from + (home - from) * i / steps, 2.7, 1.0);
+    pts.push(polar(home, padDist + 0.3, 1.3));
+    pts.push(new THREE.Vector3(pad.x, 1.1, pad.z));
+    const curve = new THREE.CatmullRomCurve3(pts, false, "centripetal");
+    const speed = curve.getLength() / T_ROUTE;              // metres per second
+    const score = Math.abs(speed - 1.15);                   // ~1.15 m/s is easy to follow
+    if (score < bestScore) { best = { curve, plan }; bestScore = score; }
+    if (score < 0.2) break;
+  }
+  route = best.curve; routeNames = best.plan;
+}
+
 function setPhase(p) { phase = p; tPhase = 0; showStatus(); }
 
 function fly() {
   if (mode === "picker") confirmColor();        // button pressed while still choosing a colour
-  if (phase === "pad" || phase === "spindown") setPhase("spinup");
+  if (phase === "pad" || phase === "spindown") { buildRoute(); setPhase("spinup"); }
 }
 function land() {
   if (phase === "spinup") setPhase("spindown");
-  else if (phase === "climb" || phase === "orbit") { landFrom.copy(pos); setPhase("landing"); }
+  else if (phase === "climb" || phase === "route") { landFrom.copy(pos); setPhase("landing"); }
 }
 function resetToPad() {
   phase = "pad"; tPhase = 0; rotor = 0;
@@ -427,11 +491,13 @@ function updateFlight(dt) {
   } else if (phase === "climb") {
     rotor = 1;
     pos.copy(pad); pos.y = THREE.MathUtils.lerp(pad.y, CLIMB_Y, smooth(u(T_CLIMB)));
-    if (tPhase >= T_CLIMB) setPhase("orbit");
-  } else if (phase === "orbit") {
+    if (tPhase >= T_CLIMB) setPhase("route");
+  } else if (phase === "route") {
     rotor = 1;
-    orbitPoint(Math.PI * 2 * easeInOutSine(u(T_ORBIT)), pos);
-    if (tPhase >= T_ORBIT) { landFrom.copy(pos); setPhase("landing"); }
+    const k = u(T_ROUTE);
+    route.getPointAt(0.5 * k + 0.5 * easeInOutSine(k), pos);    // gentle start and finish
+    pos.y = Math.max(pos.y, FLOOR + HELI_FOOT + 0.2);           // never into the floor
+    if (tPhase >= T_ROUTE) { landFrom.copy(pos); setPhase("landing"); }
   } else if (phase === "landing") {
     rotor = 1;
     const k = u(T_LAND);
@@ -477,7 +543,7 @@ function showStatus() {
     pad: "לחצו על הכפתור באריח כדי להמריא 🚁",
     spinup: "המנוע מתניע…",
     climb: "המסוק ממריא! הזיזו את הטלפון ומצאו אותו",
-    orbit: "עקבו אחרי המסוק עם הטלפון 👀",
+    route: "עקבו אחרי המסוק עם הטלפון 👀",
     landing: "המסוק חוזר לנחיתה",
     spindown: "נחת! לחצו שוב על הכפתור כדי לטוס",
   }[phase];
@@ -629,7 +695,8 @@ Exhibit.start({
 });
 $("exit").addEventListener("click", () => Exhibit.exit());
 if (Exhibit.demo) $("picker").style.paddingBottom = "76px";   // room for the DEMO buttons
-window.heliDebug = () => ({ mode, phase, t: +tPhase.toFixed(2), pos: pos.toArray().map((v) => +v.toFixed(2)), gyro });
+window.heliDebug = () => ({ mode, phase, t: +tPhase.toFixed(2), pos: pos.toArray().map((v) => +v.toFixed(2)), gyro, routeNames,
+  routeLen: route ? +route.getLength().toFixed(1) : 0 });
 updateBackground();
 </script>
 </body>
