@@ -48,7 +48,16 @@
   .more input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; }
   #confirm { flex: 1; font: 700 18px system-ui, sans-serif; padding: 14px; border: 0; border-radius: 14px; background: #c2410c; color: #fff; }
 
-  #camMsg { position: fixed; left: 12px; right: 12px; bottom: max(70px, calc(env(safe-area-inset-bottom) + 60px)); display: none;
+  /* "ready for takeoff?" card */
+  #ready { position: fixed; left: 12px; right: 12px; bottom: max(16px, env(safe-area-inset-bottom)); display: none; z-index: 7;
+           direction: rtl; text-align: center; background: rgba(251,246,238,.96); color: #2a1d12; border-radius: 20px;
+           padding: 14px 16px 16px; box-shadow: 0 8px 30px rgba(0,0,0,.35); }
+  #ready h2 { margin: 0 0 4px; font-size: 20px; }
+  #ready p { margin: 0 0 12px; font-size: 15px; color: #6b5a48; }
+  #takeoff { width: 100%; font: 800 20px system-ui, sans-serif; padding: 16px; border: 0; border-radius: 14px; background: #15803d; color: #fff;
+             touch-action: manipulation; }
+
+  #camMsg { position: fixed; left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 190px); display: none;
             direction: rtl; text-align: center; z-index: 6; background: rgba(255,255,255,.93); color: #222; border-radius: 14px;
             padding: 10px 14px; font-size: 13px; line-height: 1.4; }
   #camMsg p { margin: 4px 0; }
@@ -82,6 +91,12 @@
     <label class="more">🎨 עוד צבעים<input id="custom" type="color" value="#f5b301"></label>
     <button id="confirm" type="button">אישור ✓</button>
   </div>
+</div>
+
+<div id="ready">
+  <h2 id="readyTitle">הכול מוכן להמראה?</h2>
+  <p id="readyText">כוונו את הטלפון לרצפה עד שרואים את המסוק</p>
+  <button id="takeoff" type="button">אישור המראה 🚁</button>
 </div>
 
 <div id="camMsg">
@@ -137,8 +152,8 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, 1, 0.05, 100);   // the phone's eye, at (0,0,0)
 camera.rotation.order = "YXZ";
 
-scene.add(new THREE.HemisphereLight(0xffffff, 0x6b6358, 1.5));
-const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8d8578, 1.25));
+const sun = new THREE.DirectionalLight(0xffffff, 1.9);
 sun.position.set(3, 6, 2);
 scene.add(sun);
 
@@ -151,149 +166,250 @@ grid.visible = false;
 scene.add(grid);
 
 /* =====================================================================
-   The helicopter (built from the reference sheet: rounded cabin, dark glass,
-   white belly and stripe, thin tail boom, fin, 4-blade rotor, skids)
+   The helicopter, built from the reference drawings.
+   All shapes are measured on the SIDE VIEW picture, in picture pixels:
+   px = left→right (nose is on the left), py = top→bottom. P() turns them into 3D.
    ===================================================================== */
-const outlineMat = new THREE.MeshBasicMaterial({ color: 0x1c1c1c, side: THREE.BackSide });
-const paintMat = new THREE.MeshStandardMaterial({ color: 0xf5b301, roughness: 0.45, metalness: 0.05 });
-const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.5 });
-const glassMat = new THREE.MeshStandardMaterial({ color: 0x2b3a4f, roughness: 0.15, metalness: 0.2, side: THREE.DoubleSide });
-const metalMat = new THREE.MeshStandardMaterial({ color: 0x4a4a4a, roughness: 0.55, metalness: 0.3 });
-// the cabin's paint is drawn into a texture: crisp white belly + stripe, the rest in the chosen colour
-const skin = document.createElement("canvas");
-skin.width = 512; skin.height = 256;
-const skinCtx = skin.getContext("2d");
-const skinTex = new THREE.CanvasTexture(skin);
+const PX0 = 310, PY0 = 187, PPU = 240;                         // picture point that becomes (0,0,0); pixels per unit
+const Zp = (px) => (PX0 - px) / PPU, Yp = (py) => (PY0 - py) / PPU, L = (n) => n / PPU;
+const P = (side, py, px) => new THREE.Vector3(L(side), Yp(py), Zp(px));
+
+// something for the shiny paint and glass to reflect: a bright sky, a darker ground and two soft lights
+{
+  const env = new THREE.Scene();
+  const box = (w, h, d, x, y, z, c, k) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(k), side: THREE.DoubleSide }));
+    m.position.set(x, y, z); env.add(m);
+  };
+  box(20, 0.1, 20, 0, 9, 0, 0xffffff, 1.5);
+  box(20, 0.1, 20, 0, -6, 0, 0x7a7066, 0.7);
+  for (const [x, z] of [[10, 0], [-10, 0]]) box(0.1, 15, 20, x, 1.5, z, 0xb9c7d8, 0.75);
+  for (const [x, z] of [[0, 10], [0, -10]]) box(20, 15, 0.1, x, 1.5, z, 0xa9b7c8, 0.75);
+  box(0.1, 3, 7, 9.5, 5, 1, 0xffffff, 6);
+  box(0.1, 3, 7, -9.5, 5, 1, 0xffffff, 6);
+  const pm = new THREE.PMREMGenerator(renderer);
+  scene.environment = pm.fromScene(env, 0.03).texture;
+  pm.dispose();
+}
+
+const outlineMat = new THREE.MeshBasicMaterial({ color: 0x2b2015, side: THREE.BackSide });
+const paintMat = new THREE.MeshPhysicalMaterial({ color: 0xf5b301, roughness: 0.38, clearcoat: 0.8, clearcoatRoughness: 0.12, envMapIntensity: 0.55 });
+const metalMat = new THREE.MeshStandardMaterial({ color: 0x55585c, roughness: 0.42, metalness: 0.55, envMapIntensity: 0.9 });
+const hubMat = new THREE.MeshStandardMaterial({ color: 0x9a9da1, roughness: 0.35, metalness: 0.6 });
+const bladeMat = new THREE.MeshStandardMaterial({ color: 0x4b4e52, roughness: 0.5, metalness: 0.25 });
+
+// the cabin's paint is drawn like the side-view picture and projected from the side
+const skin = document.createElement("canvas"), gloss = document.createElement("canvas");
+skin.width = 2048; skin.height = 1024; gloss.width = 1024; gloss.height = 512;
+const SKX = 90, SKY = 100, SKW = 530, SKH = 172;                // the part of the picture the texture covers
+const skinTex = new THREE.CanvasTexture(skin), glossTex = new THREE.CanvasTexture(gloss);
 skinTex.colorSpace = THREE.SRGBColorSpace;
-skinTex.anisotropy = 4;
-const bodyMat = new THREE.MeshStandardMaterial({ map: skinTex, roughness: 0.45, metalness: 0.05 });
+skinTex.anisotropy = 8;
+const bodyMat = new THREE.MeshPhysicalMaterial({ map: skinTex, roughnessMap: glossTex, roughness: 1, clearcoat: 0.8, clearcoatRoughness: 0.1, envMapIntensity: 0.55 });
 
-function withOutline(mesh, s = 1.045) {
-  const o = new THREE.Mesh(mesh.geometry, outlineMat);
-  o.scale.setScalar(s);
-  mesh.add(o);
-  return mesh;
+function windscreenPath(c) {
+  c.beginPath(); c.moveTo(60, 178); c.lineTo(104, 187); c.quadraticCurveTo(128, 201, 158, 205);
+  c.quadraticCurveTo(170, 205, 174, 196); c.lineTo(195, 142); c.quadraticCurveTo(199, 130, 198, 90);
+  c.lineTo(60, 90); c.closePath();
 }
-function tube(a, b, r, mat) {       // a cylinder from point a to point b
-  const dir = new THREE.Vector3().subVectors(b, a);
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, dir.length(), 10), mat);
-  m.position.copy(a).addScaledVector(dir, 0.5);
-  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
-  return m;
+function sideWindowPath(c) {
+  c.beginPath(); c.moveTo(213, 141); c.lineTo(255, 138); c.quadraticCurveTo(266, 138, 264, 150);
+  c.lineTo(255, 187); c.quadraticCurveTo(252, 196, 243, 197); c.lineTo(200, 203); c.quadraticCurveTo(188, 204, 191, 193);
+  c.lineTo(203, 150); c.quadraticCurveTo(206, 142, 213, 141); c.closePath();
 }
-
-// cabin: an egg shape, nose towards +Z
-const BX = 0.42, BY = 0.38, BZ = 0.64;
-const bodyGeo = new THREE.SphereGeometry(1, 64, 40);
-bodyGeo.scale(BX, BY, BZ);
-function isWhite(x, y, z) {
-  if (y < -0.18 + 0.07 * z) return true;                         // belly
-  const s = z + 0.55 * y;                                         // swoosh stripe towards the back
-  return s < -0.30 && s > -0.45 && y > -0.25;
+function doorPath(c) {
+  c.beginPath(); c.moveTo(213, 130); c.lineTo(262, 130); c.quadraticCurveTo(274, 130, 272, 144);
+  c.lineTo(260, 224); c.quadraticCurveTo(257, 236, 244, 237); c.lineTo(182, 238); c.quadraticCurveTo(167, 237, 171, 222);
+  c.lineTo(196, 144); c.quadraticCurveTo(200, 131, 213, 130); c.closePath();
+}
+const onPicture = (cv) => {
+  const c = cv.getContext("2d");
+  c.setTransform(cv.width / SKW, 0, 0, cv.height / SKH, -SKX * cv.width / SKW, -SKY * cv.height / SKH);
+  return c;
+};
+{ // glass is mirror-smooth, paint a little less
+  const c = onPicture(gloss);
+  c.fillStyle = "rgb(0,100,0)"; c.fillRect(0, 0, 700, 400);
+  c.fillStyle = "rgb(0,22,0)"; windscreenPath(c); c.fill(); sideWindowPath(c); c.fill();
 }
 const paintColor = new THREE.Color(0xf5b301);
 function recolorBody() {
-  const W = skin.width, H = skin.height, img = skinCtx.createImageData(W, H), d = img.data;
-  const hex = paintColor.getHex();
-  const pr = (hex >> 16) & 255, pg = (hex >> 8) & 255, pb = hex & 255;
-  for (let py = 0; py < H; py++) {
-    const th = (py + 0.5) / H * Math.PI, st = Math.sin(th), ct = Math.cos(th);
-    for (let px = 0; px < W; px++) {
-      const ph = (px + 0.5) / W * Math.PI * 2;
-      const wht = isWhite(-Math.cos(ph) * st * BX, ct * BY, Math.sin(ph) * st * BZ);
-      const i = (py * W + px) * 4;
-      d[i] = wht ? 242 : pr; d[i + 1] = wht ? 242 : pg; d[i + 2] = wht ? 242 : pb; d[i + 3] = 255;
-    }
+  const c = onPicture(skin), main = "#" + paintColor.getHexString();
+  const hsl = paintColor.getHSL({});
+  const white = hsl.l > 0.85 ? "#aeb6c0" : "#f4f5f6";           // a white helicopter gets grey stripes
+  c.fillStyle = main; c.fillRect(0, 0, 700, 400);
+  // white belly
+  c.fillStyle = white;
+  c.beginPath(); c.moveTo(128, 290); c.quadraticCurveTo(150, 240, 164, 229);
+  c.quadraticCurveTo(290, 226, 412, 205); c.lineTo(412, 290); c.closePath(); c.fill();
+  // wide white swoosh: over the back, down and forward into a thin point
+  c.beginPath(); c.moveTo(160, 221); c.lineTo(166, 214); c.quadraticCurveTo(250, 211, 288, 203);
+  c.quadraticCurveTo(318, 190, 362, 126); c.lineTo(362, 90); c.lineTo(392, 90); c.lineTo(392, 134);
+  c.quadraticCurveTo(352, 190, 326, 206); c.quadraticCurveTo(270, 219, 160, 221); c.closePath(); c.fill();
+  // soft shade low on the body, like in the drawing
+  const g = c.createLinearGradient(0, 205, 0, 268);
+  g.addColorStop(0, "rgba(40,30,20,0)"); g.addColorStop(1, "rgba(40,35,40,.22)");
+  c.fillStyle = g; c.fillRect(80, 205, 330, 70);
+  // glass with a dark rubber edge and a soft light streak
+  const glass = c.createLinearGradient(110, 110, 200, 210);
+  glass.addColorStop(0, "#51667e"); glass.addColorStop(0.5, "#2c3d52"); glass.addColorStop(1, "#1d2938");
+  for (const path of [windscreenPath, sideWindowPath]) {
+    path(c); c.fillStyle = glass; c.fill();
+    c.save(); path(c); c.clip();
+    c.fillStyle = "rgba(255,255,255,.13)";
+    c.beginPath(); c.moveTo(150, 100); c.lineTo(166, 100); c.lineTo(124, 215); c.lineTo(108, 215); c.closePath(); c.fill();
+    c.beginPath(); c.moveTo(243, 130); c.lineTo(258, 130); c.lineTo(226, 210); c.lineTo(211, 210); c.closePath(); c.fill();
+    c.restore();
+    path(c); c.strokeStyle = "#1c1712"; c.lineWidth = 2.2; c.stroke();
   }
-  skinCtx.putImageData(img, 0, 0);
+  // panel lines: door, handle, tail joint
+  c.strokeStyle = "rgba(50,35,15,.75)"; c.lineWidth = 1.1;
+  doorPath(c); c.stroke();
+  c.beginPath(); c.moveTo(404, 100); c.lineTo(404, 200); c.stroke();
+  c.fillStyle = "#3a3a3a"; c.fillRect(244, 208, 11, 2.6);
   skinTex.needsUpdate = true;
 }
 recolorBody();
 
+// smooth curve through a table [[px, value], …]
+function curveOf(table) {
+  const n = table.length, X = table.map((p) => Math.sqrt(p[0] - table[0][0])), Y = table.map((p) => p[1]);
+  const d = [], m = [];
+  for (let i = 0; i < n - 1; i++) d[i] = (Y[i + 1] - Y[i]) / (X[i + 1] - X[i]);
+  m[0] = d[0]; m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : 2 * d[i - 1] * d[i] / (d[i - 1] + d[i]);
+  return (s) => {
+    let i = 0; while (i < n - 2 && s > X[i + 1]) i++;
+    const h = X[i + 1] - X[i], t = Math.min(1, Math.max(0, (s - X[i]) / h)), t2 = t * t, t3 = t2 * t;
+    return Y[i] * (2 * t3 - 3 * t2 + 1) + m[i] * h * (t3 - 2 * t2 + t) + Y[i + 1] * (3 * t2 - 2 * t3) + m[i + 1] * h * (t3 - t2);
+  };
+}
+// a skin stretched over rounded cross-sections: top edge, bottom edge and half-width along the helicopter
+function loft(top, bottom, half, square, rings = 120, seg = 56) {
+  const x0 = top[0][0], sMax = Math.sqrt(top[top.length - 1][0] - x0);
+  const fT = curveOf(top), fB = curveOf(bottom), fH = curveOf(half);
+  const v = [], uv = [], idx = [];
+  for (let i = 0; i <= rings; i++) {
+    const s = sMax * i / rings, px = x0 + s * s, t = fT(s), b = fB(s), hw = Math.max(0, fH(s)), e = 2 / square(px);
+    for (let j = 0; j < seg; j++) {
+      const a = j / seg * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
+      const py = (t + b) / 2 - (b - t) / 2 * Math.sign(sa) * Math.abs(sa) ** e;
+      v.push(L(hw * Math.sign(ca) * Math.abs(ca) ** e), Yp(py), Zp(px));
+      uv.push((px - SKX) / SKW, 1 - (py - SKY) / SKH);
+      if (i < rings) {
+        const j2 = (j + 1) % seg, A = i * seg + j, B = i * seg + j2, C = A + seg, D = B + seg;
+        idx.push(A, C, B, B, C, D);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(v, 3));
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+function outlined(geo, mat, w = 0.006) {        // the thin dark edge from the drawing
+  const mesh = new THREE.Mesh(geo, mat), o = geo.clone(), p = o.attributes.position, n = o.attributes.normal;
+  for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) + n.getX(i) * w, p.getY(i) + n.getY(i) * w, p.getZ(i) + n.getZ(i) * w);
+  mesh.add(new THREE.Mesh(o, outlineMat));
+  return mesh;
+}
+function pipe(points, r, mat) {                 // a bent round tube with rounded ends
+  const g = new THREE.Group(), c = new THREE.CatmullRomCurve3(points);
+  g.add(new THREE.Mesh(new THREE.TubeGeometry(c, 40, L(r), 12), mat));
+  for (const q of [points[0], points[points.length - 1]]) {
+    const s = new THREE.Mesh(new THREE.SphereGeometry(L(r), 12, 8), mat); s.position.copy(q); g.add(s);
+  }
+  return g;
+}
+function plate(pts, thick) {                    // a flat part cut out along the side view (fin)
+  const s = new THREE.Shape(pts.map(([px, py]) => new THREE.Vector2(-Zp(px), Yp(py))));
+  const g = new THREE.ExtrudeGeometry(s, { depth: L(thick), bevelEnabled: true, bevelSize: L(3), bevelThickness: L(2), bevelSegments: 3 });
+  g.translate(0, 0, -L(thick) / 2); g.rotateY(Math.PI / 2);
+  return g;
+}
+function bladeGeo(len, chord, thick, root) {    // a rotor blade lying along +Z
+  const s = new THREE.Shape(), c = L(chord) / 2, a = L(root), b = L(len);
+  s.moveTo(-c * 0.7, a); s.lineTo(-c, a + c * 2); s.lineTo(-c, b - c); s.quadraticCurveTo(-c, b, 0, b);
+  s.quadraticCurveTo(c, b, c, b - c); s.lineTo(c, a + c * 2); s.lineTo(c * 0.7, a); s.closePath();
+  const g = new THREE.ExtrudeGeometry(s, { depth: L(thick), bevelEnabled: true, bevelSize: L(1), bevelThickness: L(1), bevelSegments: 2 });
+  g.translate(0, 0, -L(thick) / 2); g.rotateX(Math.PI / 2);
+  return g;
+}
+
 const heli = new THREE.Group();
-const model = new THREE.Group();       // everything except the spin
+const model = new THREE.Group();
 heli.add(model);
 
-const body = withOutline(new THREE.Mesh(bodyGeo, bodyMat), 1.035);
-model.add(body);
+// cabin and tail boom in one smooth skin
+model.add(outlined(loft(
+  [[95, 212], [97, 201], [102, 189], [115, 168], [130, 149], [145, 135], [165, 123], [197, 114], [235, 109], [280, 109], [330, 117], [365, 128], [404, 134], [565, 137], [600, 140], [610, 146]],
+  [[95, 212], [97, 222], [103, 230], [115, 238], [145, 251], [180, 260], [230, 265], [280, 264], [330, 252], [355, 239], [375, 221], [390, 202], [404, 184], [430, 177], [565, 158], [600, 153], [610, 146]],
+  [[95, 0], [97, 20], [103, 37], [115, 52], [145, 71], [180, 82], [230, 87], [280, 85], [330, 70], [365, 50], [390, 32], [404, 24], [430, 20], [565, 11], [600, 8], [610, 0]],
+  (px) => px < 300 ? 2.5 : Math.max(2, 2.5 - (px - 300) / 200)), bodyMat));
 
-// windscreen and side windows: patches of a slightly bigger egg, so they hug the cabin
-function shell(phiStart, phiLen, thStart, thLen) {
-  const g = new THREE.SphereGeometry(1, 40, 20, phiStart, phiLen, thStart, thLen);
-  g.scale(BX * 1.012, BY * 1.012, BZ * 1.012);
-  return new THREE.Mesh(g, glassMat);
-}
-model.add(shell(Math.PI / 2 - 0.85, 1.7, 0.45, 1.05));          // windscreen (front)
-model.add(shell(Math.PI + 0.02, 0.5, 0.85, 0.55));              // right-side window (+X)
-model.add(shell(-0.52, 0.5, 0.85, 0.55));                       // left-side window (-X)
+// engine housing on the roof, with an exhaust pipe
+model.add(outlined(loft(
+  [[228, 122], [231, 104], [240, 93], [252, 90], [300, 91], [340, 97], [356, 110], [370, 134]],
+  [[228, 122], [231, 134], [240, 138], [252, 140], [300, 142], [340, 142], [356, 142], [370, 142]],
+  [[228, 0], [231, 24], [240, 33], [252, 37], [300, 39], [340, 32], [356, 23], [370, 8]],
+  () => 3.2, 60, 40), paintMat));
+model.add(pipe([P(20, 118, 340), P(26, 113, 358), P(32, 109, 370)], 6, metalMat));
 
-// engine cowling on top
-const cowl = withOutline(new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.26, 6, 16), paintMat));
-cowl.rotation.x = Math.PI / 2;
-cowl.position.set(0, 0.33, -0.12);
-model.add(cowl);
+// tail fin, above and below the boom
+model.add(outlined(plate([[562, 140], [594, 76], [598, 74], [612, 74], [615, 78], [602, 140]], 4), paintMat, 0.004));
+model.add(outlined(plate([[570, 152], [588, 199], [592, 202], [606, 202], [608, 198], [600, 152]], 4), paintMat, 0.004));
 
-// tail boom: thick at the cabin, thin at the tail
-const boomGeo = new THREE.CylinderGeometry(0.04, 0.1, 1.05, 18);
-boomGeo.rotateX(-Math.PI / 2);         // thin end towards -Z
-const boom = withOutline(new THREE.Mesh(boomGeo, paintMat), 1.06);
-boom.position.set(0, 0.1, -1.02);
-boom.rotation.x = -0.06;
-model.add(boom);
-
-// tail fin (vertical, swept back) and stabiliser
-const fin = withOutline(new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.36, 0.17), paintMat), 1.08);
-fin.position.set(0, 0.29, -1.5);
-fin.rotation.x = -0.4;
-model.add(fin);
-const stab = withOutline(new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.028, 0.1), paintMat), 1.08);
-stab.position.set(0, 0.15, -1.38);
-model.add(stab);
-
-// tail rotor (spins around X)
+// tail rotor, on the side of the tail
 const tailRotor = new THREE.Group();
-tailRotor.position.set(0.05, 0.3, -1.52);
-tailRotor.add(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.04, 12).rotateZ(Math.PI / 2), metalMat));
+tailRotor.position.copy(P(15, 145, 587));
+tailRotor.add(new THREE.Mesh(new THREE.CylinderGeometry(L(8), L(8), L(12), 20).rotateZ(Math.PI / 2), hubMat));
 for (let k = 0; k < 2; k++) {
-  const b = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.34, 0.045), metalMat);
-  b.rotation.x = k * Math.PI / 2;
-  b.position.x = 0.02;
-  tailRotor.add(b);
+  const b = new THREE.Mesh(bladeGeo(54, 15, 2, 5).rotateZ(Math.PI / 2), bladeMat);
+  const arm = new THREE.Group(); arm.rotation.x = Math.PI * k; arm.add(b); tailRotor.add(arm);
 }
 model.add(tailRotor);
 
-// mast, hub and main rotor (4 blades) + a soft disc that shows when it spins fast
-model.add(new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.16, 12).translate(0, 0.5, -0.05), metalMat));
+// mast, hub and four main blades + a soft disc that shows when they spin fast
+const ROTOR = P(0, 65, 271);
+const mast = new THREE.Mesh(new THREE.CylinderGeometry(L(7), L(8), L(34), 18), metalMat);
+mast.position.copy(P(0, 85, 271)); model.add(mast);
 const mainRotor = new THREE.Group();
-mainRotor.position.set(0, 0.6, -0.05);
-mainRotor.add(new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.05, 16), metalMat));
+mainRotor.position.copy(ROTOR);
+mainRotor.add(new THREE.Mesh(new THREE.CylinderGeometry(L(17), L(17), L(15), 28), hubMat));
+const cap = new THREE.Mesh(new THREE.SphereGeometry(L(17), 28, 10, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.4, 1), hubMat);
+cap.position.y = L(7.5); mainRotor.add(cap);
 for (let k = 0; k < 4; k++) {
-  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.014, 0.88), metalMat);
-  blade.position.z = 0.5;
   const arm = new THREE.Group();
   arm.rotation.y = k * Math.PI / 2;
-  arm.add(blade);
+  arm.add(new THREE.Mesh(bladeGeo(219, 17, 3, 26), bladeMat));
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(L(9), L(6), L(26)), hubMat);
+  grip.position.z = L(26); arm.add(grip);
   mainRotor.add(arm);
 }
 model.add(mainRotor);
 const blurMat = new THREE.MeshBasicMaterial({ color: 0x555555, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
-const blur = new THREE.Mesh(new THREE.CircleGeometry(0.95, 48).rotateX(-Math.PI / 2), blurMat);
-blur.position.set(0, 0.6, -0.05);
+const blur = new THREE.Mesh(new THREE.CircleGeometry(L(219), 64).rotateX(-Math.PI / 2), blurMat);
+blur.position.copy(ROTOR);
 model.add(blur);
 
-// skids and struts
+// landing skids with bent legs
 for (const sx of [-1, 1]) {
-  const x = sx * 0.3;
-  model.add(tube(new THREE.Vector3(x, -0.55, -0.45), new THREE.Vector3(x, -0.55, 0.42), 0.026, metalMat));
-  model.add(tube(new THREE.Vector3(x, -0.55, 0.42), new THREE.Vector3(x, -0.47, 0.56), 0.026, metalMat));   // curled tip
-  for (const z of [0.22, -0.24]) {
-    model.add(tube(new THREE.Vector3(sx * 0.2, -0.3, z), new THREE.Vector3(x, -0.55, z), 0.022, metalMat));
+  model.add(pipe([P(sx * 110, 283, 133), P(sx * 110, 291, 143), P(sx * 110, 298, 158), P(sx * 110, 299, 180), P(sx * 110, 299, 260), P(sx * 110, 299, 350)], 6.5, metalMat));
+  for (const [px, py] of [[205, 252], [316, 248]]) {
+    model.add(pipe([P(sx * 40, py - 4, px), P(sx * 72, py + 6, px - 2), P(sx * 98, py + 24, px - 4), P(sx * 110, 298, px - 5)], 5.5, metalMat));
   }
 }
+// little details: antenna, landing light, red light on the tail boom
+model.add(pipe([P(34, 118, 300), P(34, 78, 303)], 2.2, metalMat));
+{
+  const dot = (r, color, v) => { const m = new THREE.Mesh(new THREE.SphereGeometry(L(r), 14, 10), new THREE.MeshBasicMaterial({ color })); m.position.copy(v); model.add(m); };
+  dot(6, 0xfff6d8, P(0, 242, 126));
+  dot(4, 0xe02020, P(0, 133, 480));
+}
 
-model.position.z = 0.45;                 // centre the model (nose to tail) on the helicopter's position
-const HELI_SCALE = 0.4;                  // ~0.9 m long
-const HELI_FOOT = 0.575 * HELI_SCALE;    // from centre to the bottom of the skids
+const HELI_SCALE = 0.4;                          // ~0.9 m long
+const HELI_FOOT = -Yp(305.5) * HELI_SCALE;       // from centre to the bottom of the skids
 heli.scale.setScalar(HELI_SCALE);
 scene.add(heli);
 
@@ -363,7 +479,7 @@ addEventListener("pointermove", (e) => {
    ===================================================================== */
 const pad = new THREE.Vector3(0, FLOOR + HELI_FOOT, -2.4);   // landing spot, in front of the visitor
 let padDist = 2.4;
-let padYaw = Math.PI * 0.78;                                  // shows the helicopter from 3/4 front
+let padYaw = -0.95;                                            // shows the helicopter from 3/4 front
 
 // placing the landing pad where the phone points at the floor
 function calibrate() {
@@ -383,8 +499,10 @@ function calibrate() {
   pad.set(0, FLOOR + HELI_FOOT, -padDist);
 }
 
-// timings (seconds) — total ≈ 39.5 s, the station lands at 40 s
-const T_SPINUP = 2.0, T_CLIMB = 2.5, T_ROUTE = 31.5, T_LAND = 3.5, T_SPINDOWN = 3.0;
+// timings (seconds). From the takeoff tap: 4 s of spinning on the ground, touchdown at 35 s,
+// then 4 s until the blades stand still. The motor in the station follows the same times.
+const T_SPINUP = 4.0, T_CLIMB = 2.5, T_LAND = 3.5, T_SPINDOWN = 4.0;
+const T_ROUTE = 35 - T_SPINUP - T_CLIMB - T_LAND;
 const CLIMB_Y = 1.8;                     // how high above the phone it climbs
 let phase = "pad", tPhase = 0, rotor = 0;
 const landFrom = new THREE.Vector3();
@@ -465,13 +583,13 @@ function buildRoute() {
 
 function setPhase(p) { phase = p; tPhase = 0; showStatus(); }
 
-function fly() {
-  if (mode === "picker") confirmColor();        // button pressed while still choosing a colour
-  if (phase === "pad" || phase === "spindown") { buildRoute(); setPhase("spinup"); }
-}
-function land() {
-  if (phase === "spinup") setPhase("spindown");
-  else if (phase === "climb" || phase === "route") { landFrom.copy(pos); setPhase("landing"); }
+let flights = 0;
+function fly() {                          // the visitor tapped "takeoff"
+  if (mode !== "ar" || phase !== "pad") return;
+  Exhibit.send("FLY");                    // the motor in the station starts now
+  startSound();
+  flights++;
+  buildRoute(); setPhase("spinup");
 }
 function resetToPad() {
   phase = "pad"; tPhase = 0; rotor = 0;
@@ -506,7 +624,11 @@ function updateFlight(dt) {
     pos.x = THREE.MathUtils.lerp(landFrom.x, pad.x, h);
     pos.z = THREE.MathUtils.lerp(landFrom.z, pad.z, h);
     pos.y = THREE.MathUtils.lerp(landFrom.y, pad.y, v);
-    if (tPhase >= T_LAND) { padYaw = yaw; setPhase("spindown"); }
+    if (tPhase >= T_LAND) {
+      padYaw = yaw; setPhase("spindown");
+      Exhibit.send("LAND");               // touchdown: the motor slows down together with the blades
+      thud();
+    }
   } else if (phase === "spindown") {
     rotor = 1 - smooth(u(T_SPINDOWN));
     pos.copy(pad);
@@ -537,17 +659,19 @@ function updateFlight(dt) {
 let mode = "preview";          // preview | picker | ar
 const statusEl = $("status");
 function showStatus() {
-  if (mode !== "ar") { statusEl.style.display = "none"; return; }
+  if (mode !== "ar") { statusEl.style.display = "none"; $("ready").style.display = "none"; return; }
   statusEl.style.display = "block";
   statusEl.textContent = {
-    pad: "לחצו על הכפתור באריח כדי להמריא 🚁",
     spinup: "המנוע מתניע…",
     climb: "המסוק ממריא! הזיזו את הטלפון ומצאו אותו",
     route: "עקבו אחרי המסוק עם הטלפון 👀",
     landing: "המסוק חוזר לנחיתה",
-    spindown: "נחת! לחצו שוב על הכפתור כדי לטוס",
-  }[phase];
-  const onPad = phase === "pad" || phase === "spindown";
+    spindown: "נחת! הפרופלורים נעצרים…",
+  }[phase] || "";
+  if (phase === "pad") statusEl.style.display = "none";
+  const onPad = phase === "pad";
+  $("ready").style.display = onPad ? "block" : "none";
+  $("readyTitle").textContent = flights ? "נחיתה מושלמת! לטוס שוב?" : "הכול מוכן להמראה?";
   $("recolor").style.display = onPad ? "block" : "none";
   $("recenter").style.display = onPad ? "block" : "none";
 }
@@ -584,6 +708,7 @@ function showPicker() {
   showStatus(); updateBackground();
 }
 function confirmColor() {
+  startSound();                        // phones only allow sound that starts from a tap
   startOrientation();                  // inside the tap, so iPhone may ask for motion access
   startCamera();
   $("picker").style.display = "none";
@@ -593,7 +718,8 @@ function confirmColor() {
   updateBackground();
 }
 $("confirm").addEventListener("click", confirmColor);
-$("recolor").addEventListener("click", () => { if (phase === "pad" || phase === "spindown") showPicker(); });
+$("recolor").addEventListener("click", () => { if (phase === "pad") showPicker(); });
+$("takeoff").addEventListener("click", fly);
 $("recenter").addEventListener("click", () => { if (gyro) needCalibrate = true; else calibrate(); resetToPad(); });
 
 /* =====================================================================
@@ -620,6 +746,92 @@ function updateFinder() {
 }
 
 /* =====================================================================
+   Helicopter sound (made here, no sound files): blade beats, wind and engine.
+   It follows the blades' speed, gets quieter far away, and comes from the helicopter's side.
+   ===================================================================== */
+let ac = null, snd = null;
+function startSound() {
+  try {
+    if (!ac) {
+      if (navigator.audioSession) navigator.audioSession.type = "playback";    // iPhone: play even on silent
+      ac = new (window.AudioContext || window.webkitAudioContext)();
+      buildSound();
+    }
+    if (ac.state !== "running") ac.resume();
+  } catch (e) { console.warn("no sound:", e); }
+}
+function stopSound() { if (ac) { snd.out.gain.cancelScheduledValues(0); snd.out.gain.value = 0; ac.suspend(); } }
+function buildSound() {
+  const sr = ac.sampleRate;
+  const loop = (seconds, fill) => {
+    const b = ac.createBuffer(1, Math.floor(sr * seconds), sr); fill(b.getChannelData(0));
+    const s = ac.createBufferSource(); s.buffer = b; s.loop = true; s.start(); return s;
+  };
+  const gain = (v, to) => { const g = ac.createGain(); g.gain.value = v; g.connect(to); return g; };
+  const comp = ac.createDynamicsCompressor(); comp.connect(ac.destination);
+  const meter = ac.createAnalyser(); meter.fftSize = 2048; comp.connect(meter);
+  const out = gain(0, comp);
+  let into = out, pan = null;
+  if (ac.createStereoPanner) { pan = ac.createStereoPanner(); pan.connect(out); into = pan; }
+  const air = ac.createBiquadFilter(); air.type = "lowpass"; air.frequency.value = 6000; air.connect(into);
+
+  // blade beats: 16 "whop"s in the loop, exactly as fast as the blades pass on the screen
+  const blades = loop(16 / (28 * 4 / (2 * Math.PI)), (d) => {
+    const n = d.length;
+    for (let k = 0; k < 16; k++) {
+      const at = Math.floor(k * n / 16), amp = k % 2 ? 0.8 : 1; let lp = 0, ph = 0;
+      for (let i = 0; i < sr * 0.11; i++) {
+        const t = i / sr, env = (1 - Math.exp(-t * 500)) * Math.exp(-t * 38);
+        ph += 2 * Math.PI * (75 + 170 * Math.exp(-t * 45)) / sr;
+        lp += (Math.random() * 2 - 1 - lp) * 0.16;
+        d[(at + i) % n] += amp * env * (0.75 * Math.sin(ph) + 1.5 * lp);
+      }
+    }
+  });
+  const bladeGain = gain(0, air); blades.connect(bladeGain);
+  // wind
+  const wind = loop(3, (d) => { for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; });
+  const band = ac.createBiquadFilter(); band.type = "bandpass"; band.frequency.value = 650; band.Q.value = 0.6;
+  const windGain = gain(0, air); wind.connect(band); band.connect(windGain);
+  // engine: low growl + thin turbine whistle
+  const osc = (type, to) => { const o = ac.createOscillator(); o.type = type; o.frequency.value = 40; o.connect(to); o.start(); return o; };
+  const engGain = gain(0, air), whineGain = gain(0, air);
+  const growl = ac.createBiquadFilter(); growl.type = "lowpass"; growl.frequency.value = 700; growl.connect(engGain);
+  snd = { out, pan, air, blades, bladeGain, windGain, engGain, whineGain, meter,
+          eng1: osc("sawtooth", growl), eng2: osc("sawtooth", growl), whine: osc("sine", whineGain) };
+}
+function thud() {                              // the skids touch the floor
+  if (!ac) return;
+  const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime;
+  o.frequency.setValueAtTime(170, t); o.frequency.exponentialRampToValueAtTime(50, t + 0.18);
+  g.gain.setValueAtTime(0.7, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+  o.connect(g); g.connect(snd.out); o.start(t); o.stop(t + 0.3);
+}
+function updateSound() {
+  if (!ac || mode === "preview") return;
+  const on = mode === "ar" && rotor > 0.004, now = ac.currentTime;
+  const set = (p, v, k = 0.06) => p.setTargetAtTime(v, now, k);
+  const c = tmpV.copy(heli.position).applyMatrix4(camera.matrixWorldInverse), dist = Math.max(1, c.length());
+  set(snd.out.gain, on ? Math.min(1, 2.2 / dist) : 0);
+  if (!on) return;
+  if (snd.pan) set(snd.pan.pan, THREE.MathUtils.clamp(c.x / dist, -1, 1) * 0.7);
+  set(snd.air.frequency, THREE.MathUtils.clamp(11000 / dist, 1500, 8000));
+  const work = phase === "climb" ? 1.35 : phase === "landing" ? 1.15 : 1;       // works harder on takeoff and landing
+  const eng = Math.sqrt(rotor);                                               // the engine wakes up before the blades
+  set(snd.blades.playbackRate, Math.max(0.03, rotor));
+  set(snd.bladeGain.gain, 0.9 * Math.min(1, rotor * 1.6) * work);
+  set(snd.windGain.gain, 0.3 * rotor * rotor * work);
+  set(snd.engGain.gain, 0.09 * eng * work);
+  set(snd.eng1.frequency, 38 + 82 * eng * (0.9 + work * 0.1)); set(snd.eng2.frequency, 38.5 + 83.5 * eng);
+  set(snd.whineGain.gain, 0.022 * eng); set(snd.whine.frequency, 300 + 1900 * eng);
+}
+function soundLevel() {
+  if (!snd) return 0;
+  const a = new Float32Array(2048); snd.meter.getFloatTimeDomainData(a);
+  return +Math.sqrt(a.reduce((s, v) => s + v * v, 0) / a.length).toFixed(3);
+}
+
+/* =====================================================================
    Render loop
    ===================================================================== */
 function resize() {
@@ -635,10 +847,10 @@ resize();
 const clock = new THREE.Clock();
 let spinMain = 0, spinTail = 0, turntable = 0;
 renderer.setAnimationLoop(() => {
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const dt = Math.min(clock.getDelta(), 0.1);
 
   if (mode === "ar") {
-    if (needCalibrate && gyro) { needCalibrate = false; calibrate(); resetToPad(); }
+    if (needCalibrate && gyro && phase === "pad") { needCalibrate = false; calibrate(); resetToPad(); }
     updateFlight(dt);
     heli.position.copy(pos);
     heli.quaternion.setFromEuler(new THREE.Euler(pitch, yaw, roll, "YXZ"));
@@ -669,33 +881,30 @@ renderer.setAnimationLoop(() => {
 
   camera.updateMatrixWorld();
   updateFinder();
+  updateSound();
   renderer.render(scene, camera);
 });
 
 /* =====================================================================
    Connect to the exhibit (lib/exhibit.js)
-   The station micro:bit sends "plane:FLY" and "plane:LAND".
+   The phone sends FLY (takeoff tap) and LAND (touchdown); the station micro:bit runs the motor.
    ===================================================================== */
 Exhibit.start({
   project: "plane",
   title: "Helicopter · מסוק",
-  instructions: "בחרו צבע למסוק, כוונו את המצלמה לרצפה ולחצו על הכפתור באריח – המסוק ימריא ויטוס סביבכם",
-  buttonText: "My phone is in place",
-  demoEvents: ["FLY", "LAND"],
-  onPlaced() { showPicker(); },
-  onEvent(cmd) {
-    if (cmd === "FLY") fly();
-    else if (cmd === "LAND") land();
-  },
+  instructions: "בחרו צבע למסוק, כוונו את המצלמה לרצפה ואשרו המראה – המסוק ימריא ויטוס סביבכם. כדאי להגביר את הווליום",
+  buttonText: "בואו נתחיל",
+  onPlaced() { flights = 0; showPicker(); },
   onRemoved() {
     mode = "preview";
+    stopSound();
     $("picker").style.display = "none";
     resetToPad(); stopCamera(); showStatus(); updateBackground();
   },
 });
 $("exit").addEventListener("click", () => Exhibit.exit());
-if (Exhibit.demo) $("picker").style.paddingBottom = "76px";   // room for the DEMO buttons
-window.heliDebug = () => ({ mode, phase, t: +tPhase.toFixed(2), pos: pos.toArray().map((v) => +v.toFixed(2)), gyro, routeNames,
+if (Exhibit.demo) { $("picker").style.paddingBottom = "76px"; $("ready").style.bottom = "70px"; $("camMsg").style.bottom = "240px"; }   // room for the DEMO buttons
+window.heliDebug = () => ({ mode, phase, t: +tPhase.toFixed(2), pos: pos.toArray().map((v) => +v.toFixed(2)), gyro, rotor: +rotor.toFixed(2), sound: soundLevel(), routeNames,
   routeLen: route ? +route.getLength().toFixed(1) : 0 });
 updateBackground();
 </script>
